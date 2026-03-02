@@ -14,7 +14,7 @@ This design prioritizes correctness over performance. Scanline-based PPU renderi
 
 2. **T-cycle granularity throughout** — all timing is in T-cycles (4.194304 MHz). Every CPU instruction returns its T-cycle cost. Subsystems are ticked by that cost after each instruction. This avoids M-cycle/T-cycle conversion bugs.
 
-3. **Core package has zero platform dependencies** — `gameboy/` imports only the Go standard library. The PPU writes to an internal `[160*144]uint8` framebuffer (palette indices). The platform layer maps indices to colors and blits to SDL2.
+3. **Core package has zero platform dependencies** — `gameboy/` imports only the Go standard library. The PPU writes to an internal `[160*144]uint8` framebuffer (palette indices). The platform layer maps indices to colors and blits to SDL2. Dependency flows one direction: `platform/` imports `gameboy/`, never the reverse.
 
 4. **Interfaces for testability** — the cartridge uses an `MBC` interface so different bank controllers are interchangeable. Subsystems expose `ReadRegister`/`WriteRegister` methods so the MMU delegates by address range.
 
@@ -130,7 +130,7 @@ type GameBoy struct {
 
 func NewGameBoy(rom []byte) (*GameBoy, error)
 func (gb *GameBoy) RunFrame()          // Run exactly one frame (70224 T-cycles)
-func (gb *GameBoy) Step() int          // Execute one CPU instruction, tick subsystems, return T-cycles
+func (gb *GameBoy) Step() int          // Execute one CPU instruction, tick subsystems (nil-safe), return T-cycles
 ```
 
 ### `gameboy/cpu.go`
@@ -193,8 +193,8 @@ type MMU struct {
 }
 
 func NewMMU() *MMU
-func (m *MMU) Read(addr uint16) uint8       // Routes by address; checks PPU VRAM/OAM lockout
-func (m *MMU) Write(addr uint16, value uint8) // Routes by address; checks PPU VRAM/OAM lockout
+func (m *MMU) Read(addr uint16) uint8       // Routes by address; checks PPU VRAM/OAM lockout; nil subsystems return 0xFF
+func (m *MMU) Write(addr uint16, value uint8) // Routes by address; checks PPU VRAM/OAM lockout; nil subsystems are no-ops
 func (m *MMU) TickDMA(cycles int)           // Progress DMA transfer
 ```
 

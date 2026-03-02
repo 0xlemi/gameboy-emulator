@@ -58,6 +58,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Echo RAM mirroring (0xE000–0xFDFF → 0xC000–0xDDFF)
     - Unusable region (0xFEA0–0xFEFF) returns 0x00
     - VRAM/OAM access checks via `PPU.IsVRAMAccessible()` / `PPU.IsOAMAccessible()`
+    - All subsystem pointers (PPU, APU, Timer, Joypad) are nil-safe: if nil, reads return 0xFF and writes are no-ops. This allows incremental construction — subsystems are wired in as they're implemented across phases.
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10_
 
   - [ ] 3.2 Implement OAM DMA
@@ -141,7 +142,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Each opcode returns correct T-cycle count (variable for conditional branches)
     - Each opcode sets flags per LR35902 spec
     - HALT sets `cpu.Halted = true`
-    - HALT bug: when IME disabled and interrupt pending, set flag to skip next PC increment
+    - HALT bug: when IME disabled and interrupt pending, set flag to skip next PC increment (checks `mmu.Interrupts.Pending()`)
     - EI sets `cpu.IMEScheduled = true`
     - DI sets `cpu.IME = false`
     - _Requirements: 1.1, 1.3, 1.4, 1.5, 1.8, 1.9, 1.10, 1.11_
@@ -211,8 +212,9 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - New file: `gameboy/gameboy.go`
     - `GameBoy` struct owns all subsystems
     - `NewGameBoy(rom)` — create Cartridge, init all subsystems, wire MMU
-    - `Step()` — CPU.Step, tick PPU/APU/Timer/DMA by consumed cycles, check interrupts
+    - `Step()` — CPU.Step, tick subsystems by consumed cycles (nil-safe: skip tick if subsystem is nil), check interrupts
     - `RunFrame()` — call Step() until 70224 T-cycles accumulated
+    - In Phase 1, PPU/APU/Timer/Joypad will be nil — Step() still works, just runs CPU + interrupts + serial
     - _Requirements: 5.3_
 
   - [ ] 10.2 Implement Cartridge loading (ROM-only, no MBC)
@@ -233,13 +235,12 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - _Requirements: 5.3, 10.1, 10.2, 10.6_
 
 - [ ] 11. Property Test Checkpoint 3
-  - [ ] 11.1 Write property-based tests for Properties 4, 8, 10
+  - [ ] 11.1 Write property-based tests for Properties 4, 10
     - **Property 4: Frame timing** — run RunFrame(), verify exactly 70224 T-cycles consumed
-    - **Property 8: Timer DIV** — tick timer with random cycle increments totaling 256; verify DIV increments by 1
     - **Property 10: Cartridge header parsing** — generate valid ROM headers; verify parsed title and MBC type match
     - Library: `testing/quick` with min 100 iterations
     - Run: `go test ./gameboy/ -run TestProperty -v`
-    - _Validates: Requirements 5.3, 7.1, 10.1, 10.2_
+    - _Validates: Requirements 5.3, 10.1, 10.2_
 
   - [ ] 11.2 Run all tests and verify no regressions
     - Run: `go test ./gameboy/... -v`
@@ -251,6 +252,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Run until serial output contains "Passed" or "Failed" (or timeout)
     - Verify all 11 tests pass
     - Fix any CPU instruction bugs found
+    - Note: Timer is not yet implemented — cpu_instrs tests don't require it, but if any sub-test hangs, check for timer dependency
     - Run: `go test ./gameboy/ -run TestBlargg -v -timeout 60s`
     - _Requirements: 16.1, 16.2_
 
@@ -565,6 +567,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
 ## Notes
 
 - The `gameboy/` package must never import `go-sdl2`. If a test needs SDL2, it belongs in `platform/`.
+- **Nil-safe subsystems:** MMU and GameBoy.Step() handle nil subsystem pointers gracefully (reads return 0xFF, ticks are skipped). This allows building incrementally — Phase 1 runs with PPU/APU/Timer/Joypad as nil, Phase 2 adds PPU, Phase 3 adds Timer and Joypad, Phase 4 adds APU.
 - Blargg's cpu_instrs is the Phase 1 gate — don't move to Phase 2 until all 11 sub-tests pass.
 - Timer implementation (task 19) is needed before Tetris validation — Tetris uses timers for piece drop speed.
 - MBC type detection in task 10.2 should reject unsupported types early so Phase 4 MBC implementations can be added incrementally.
