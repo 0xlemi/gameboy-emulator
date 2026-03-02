@@ -575,6 +575,13 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
 - Save files (task 23.2) should be written on clean exit (window close) and could also auto-save periodically to prevent data loss on crash.
 - Phase 5 tasks (27, 28) are marked optional — the emulator is fully functional after Phase 4.
 
+### Task Completion Protocol
+
+After completing each task:
+1. **Check the checkbox** — mark the task as `[x]` in this file.
+2. **Summarize what was done** — give a brief explanation of what was implemented, any decisions made, and any issues encountered.
+3. **Propose a commit** — suggest a commit with the format: `task {task number}: {short description}` (e.g., `task 3: implement MMU with address routing and OAM DMA`). Wait for confirmation before committing.
+
 ### Future Features
 
 - **Game Boy Color (CGB) support** — double-speed CPU, color palettes, VRAM bank switching, HDMA. Requires significant PPU and MMU changes. Depends on solid DMG implementation.

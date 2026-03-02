@@ -310,6 +310,16 @@ Mark optional tasks with an asterisk after the checkbox:
 - `- [x]` — Completed
 - `- [~]` — Queued
 
+### Task Completion Protocol
+
+After completing each task, the implementer (or assisting LLM) SHALL:
+
+1. **Check the checkbox** — mark the task as `[x]` in `tasks.md`.
+2. **Summarize what was done** — provide a brief explanation of what was implemented, any decisions made, and any issues encountered.
+3. **Propose a commit** — suggest a commit with the format: `task {task number}: {short description}` (e.g., `task 3: implement MMU with address routing and OAM DMA`). Wait for user confirmation before committing.
+
+Include this protocol in the `## Notes` section of every `tasks.md` so it's visible during implementation.
+
 ### Notes Section
 
 End the tasks document with a `## Notes` section containing:
