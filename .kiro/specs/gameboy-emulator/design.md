@@ -28,6 +28,8 @@ This design prioritizes correctness over performance. Scanline-based PPU renderi
 
 9. **Conditional instructions return variable cycle counts** — some instructions (conditional jumps, calls, returns) take different T-cycle counts depending on whether the branch is taken. The opcode function signature returns `int`, so each implementation returns the correct count for the path taken.
 
+10. **Frame rate limited by sleep-based timer** — after each `RunFrame()` + render + audio queue, the main loop sleeps for the remainder of the 16.74 ms frame budget (1/59.7 fps). This is simpler than vsync-based limiting and avoids SDL2 vsync inconsistencies across platforms. If a frame takes longer than budget, no sleep occurs (best-effort).
+
 ## Architecture
 
 ### High-Level Flow
@@ -56,6 +58,7 @@ main.go
        │                                           │
        ├─ Renderer.DrawFrame(PPU framebuffer)      │
        ├─ Audio.QueueSamples(APU buffer)           │
+       ├─ Sleep for remainder of 16.74ms budget    │
        └───────────────────────────────────────────┘
 ```
 
@@ -150,7 +153,8 @@ const (
 )
 
 func NewCPU() *CPU                          // Initialize to Post_Boot_State
-func (c *CPU) Step(mmu *MMU) int            // Fetch, decode, execute; return T-cycles
+func (c *CPU) Step(mmu *MMU) int            // Fetch, decode, execute; return T-cycles (4 if halted)
+func (c *CPU) ServiceInterrupt(vector uint16, mmu *MMU) int  // Push PC, jump to vector, disable IME; returns 20 T-cycles
 func (c *CPU) AF() uint16                   // Read register pair
 func (c *CPU) SetAF(v uint16)              // Write register pair (F lower 4 bits masked to 0)
 // BC, DE, HL pairs follow same pattern
@@ -327,8 +331,10 @@ const (
 func NewInterruptController() *InterruptController
 func (ic *InterruptController) Request(flag uint8)          // Set bit in IF
 func (ic *InterruptController) Pending() uint8              // Returns IF & IE
-func (ic *InterruptController) ServiceHighest(cpu *CPU, mmu *MMU) int  // Returns 20 T-cycles if serviced, 0 otherwise
+func (ic *InterruptController) AcknowledgeHighest() (vector uint16, ok bool)  // Clears IF bit, returns vector address
 ```
+
+When an interrupt is serviced, the CPU calls `AcknowledgeHighest()` to get the vector, then handles the push/jump itself (disable IME, push PC to stack, set PC to vector, consume 20 T-cycles). This keeps CPU state manipulation inside the CPU.
 
 ### `gameboy/cartridge.go`
 
@@ -446,7 +452,7 @@ func (a *Audio) Destroy()
 | 0xFF04 | DIV | 0xAB | Timer divider |
 | 0xFF05 | TIMA | 0x00 | Timer counter |
 | 0xFF06 | TMA | 0x00 | Timer modulo |
-| 0xFF07 | TAC | 0xF8 | Timer control |
+| 0xFF07 | TAC | 0x00 | Timer control (disabled) |
 | 0xFF0F | IF | 0xE1 | Interrupt flags |
 | 0xFF10 | NR10 | 0x80 | Audio channel 1 sweep |
 | 0xFF11 | NR11 | 0xBF | Audio channel 1 length/duty |
@@ -509,7 +515,7 @@ Battery-backed cartridge RAM is saved as raw bytes to `{rom_filename}.sav`. No h
 
 ### Property 6: Interrupt priority ordering
 
-*For any* combination of pending interrupts (IF & IE), `ServiceHighest` SHALL service the lowest-numbered bit (highest priority) first.
+*For any* combination of pending interrupts (IF & IE), `AcknowledgeHighest` SHALL return the vector for the lowest-numbered set bit (highest priority) first.
 
 **Validates: Requirements 6.1, 6.2**
 
@@ -599,7 +605,7 @@ Every subsystem gets unit tests in its own `_test.go` file:
 
 ### Property-Based Tests
 
-Use Go's `testing/quick` or a PBT library for properties 1–12 defined above. Minimum 100 iterations per property.
+Use Go's `testing/quick` or a PBT library for properties 1–14 defined above. Minimum 100 iterations per property.
 
 Key PBT targets:
 - CPU cycle counts for random instruction sequences (Property 1)

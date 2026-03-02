@@ -53,11 +53,13 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 2. WHEN the CPU fetches opcode 0xCB, THE CPU SHALL decode and execute the correct instruction from the CB-prefixed instruction set (256 opcodes).
 3. WHEN an instruction completes, THE CPU SHALL report the exact number of T-cycles consumed by that instruction.
 4. WHEN an instruction modifies flags, THE CPU SHALL set the Z, N, H, and C flags according to the LR35902 specification.
-5. WHEN the CPU executes HALT, THE CPU SHALL stop execution until an enabled interrupt is pending.
-6. WHEN the CPU executes HALT with IME disabled and an interrupt is pending (IF & IE != 0), THE CPU SHALL trigger the HALT_Bug: the next instruction's opcode byte is read twice (PC fails to increment).
-7. WHEN the CPU executes STOP, THE CPU SHALL enter a low-power state until a joypad input occurs.
-8. WHEN the CPU executes EI, THE CPU SHALL enable IME after the instruction following EI completes (delayed by one instruction).
-9. WHEN the CPU executes DI, THE CPU SHALL disable IME immediately.
+5. WHEN the CPU executes HALT, THE CPU SHALL stop execution until an enabled interrupt is pending, consuming 4 T-cycles per Step() call while halted.
+6. WHEN the CPU wakes from HALT with IME enabled, THE CPU SHALL service the interrupt normally (push PC, jump to vector).
+7. WHEN the CPU wakes from HALT with IME disabled, THE CPU SHALL resume execution at the next instruction without servicing the interrupt.
+8. WHEN the CPU executes HALT with IME disabled and an interrupt is pending (IF & IE != 0), THE CPU SHALL trigger the HALT_Bug: the next instruction's opcode byte is read twice (PC fails to increment).
+9. WHEN the CPU executes STOP, THE CPU SHALL enter a low-power state until a joypad input occurs.
+10. WHEN the CPU executes EI, THE CPU SHALL enable IME after the instruction following EI completes (delayed by one instruction).
+11. WHEN the CPU executes DI, THE CPU SHALL disable IME immediately.
 
 ### Requirement 2: Registers
 
@@ -67,7 +69,7 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 
 1. THE CPU SHALL provide 8-bit registers A, B, C, D, E, F, H, L and 16-bit register SP and PC.
 2. THE CPU SHALL support 16-bit register pairs AF, BC, DE, HL for combined access.
-3. WHEN the emulator starts without a Boot_ROM, THE CPU SHALL initialize all registers to Post_Boot_State values (A=0x01, F=0xB0, BC=0x0013, DE=0x00D8, HL=0x014D, SP=0xFFFE, PC=0x0100) and key I/O registers to post-boot values (LCDC=0x91, BGP=0xFC, STAT=0x85, IF=0xE1, OBP0=0xFF, OBP1=0xFF).
+3. WHEN the emulator starts without a Boot_ROM, THE CPU SHALL initialize all registers to Post_Boot_State values (A=0x01, F=0xB0, BC=0x0013, DE=0x00D8, HL=0x014D, SP=0xFFFE, PC=0x0100).
 4. THE F register SHALL only use the upper 4 bits (bits 7-4) for flags Z, N, H, C. The lower 4 bits SHALL always be 0.
 
 ### Requirement 3: Memory Bus (MMU)
@@ -88,6 +90,7 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 10. WHEN the CPU reads/writes address 0xFFFF, THE MMU SHALL route to the IE register.
 11. WHEN the CPU writes a value to 0xFF46, THE MMU SHALL initiate an OAM_DMA transfer, copying 160 bytes from source address (written value × 0x100) to OAM.
 12. WHEN an OAM_DMA transfer is in progress, THE MMU SHALL restrict CPU access to HRAM only.
+13. WHEN the emulator starts without a Boot_ROM, THE MMU SHALL initialize all I/O registers to Post_Boot_State values (LCDC=0x91, BGP=0xFC, STAT=0x85, IF=0xE1, OBP0=0xFF, OBP1=0xFF, and all other I/O registers to their documented post-boot values).
 
 ### Requirement 4: PPU Rendering
 
