@@ -29,8 +29,8 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Confirm SDL2 window opens and closes cleanly
     - _Requirements: 13.3_
 
-- [ ] 2. Interrupt Controller
-  - [ ] 2.1 Implement InterruptController
+- [x] 2. Interrupt Controller
+  - [x] 2.1 Implement InterruptController
     - New file: `gameboy/interrupts.go`
     - `InterruptController` struct with IF, IE registers
     - `Request(flag)` — set bit in IF
@@ -39,7 +39,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Interrupt constants: `IntVBlank`, `IntLCDSTAT`, `IntTimer`, `IntSerial`, `IntJoypad`
     - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
-  - [ ] 2.2 Write unit tests for InterruptController
+  - [x] 2.2 Write unit tests for InterruptController
     - Test `Request` sets correct IF bit
     - Test `Pending` returns IF & IE
     - Test `AcknowledgeHighest` returns lowest-numbered set bit (highest priority)
