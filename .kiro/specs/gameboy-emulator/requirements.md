@@ -67,7 +67,7 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 
 1. THE CPU SHALL provide 8-bit registers A, B, C, D, E, F, H, L and 16-bit register SP and PC.
 2. THE CPU SHALL support 16-bit register pairs AF, BC, DE, HL for combined access.
-3. WHEN the emulator starts without a Boot_ROM, THE CPU SHALL initialize all registers to Post_Boot_State values (A=0x01, F=0xB0, BC=0x0013, DE=0x00D8, HL=0x014D, SP=0xFFFE, PC=0x0100).
+3. WHEN the emulator starts without a Boot_ROM, THE CPU SHALL initialize all registers to Post_Boot_State values (A=0x01, F=0xB0, BC=0x0013, DE=0x00D8, HL=0x014D, SP=0xFFFE, PC=0x0100) and key I/O registers to post-boot values (LCDC=0x91, BGP=0xFC, STAT=0x85, IF=0xE1, OBP0=0xFF, OBP1=0xFF).
 4. THE F register SHALL only use the upper 4 bits (bits 7-4) for flags Z, N, H, C. The lower 4 bits SHALL always be 0.
 
 ### Requirement 3: Memory Bus (MMU)
@@ -103,6 +103,9 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 6. THE PPU SHALL resolve sprite-to-background priority using the OBJ-to-BG priority bit in each sprite's attributes.
 7. WHEN two sprites overlap, THE PPU SHALL give priority to the sprite with the lower X coordinate; if equal, the sprite at the lower OAM index.
 8. THE PPU SHALL apply palette mapping using registers BGP (0xFF47), OBP0 (0xFF48), and OBP1 (0xFF49).
+9. WHEN the PPU is in Mode 3 (pixel transfer), THE PPU SHALL restrict CPU reads from VRAM; reads SHALL return 0xFF.
+10. WHEN the PPU is in Mode 2 or Mode 3, THE PPU SHALL restrict CPU reads from OAM; reads SHALL return 0xFF.
+11. WHEN LCDC bit 7 is cleared (LCD disabled), THE PPU SHALL stop rendering, reset LY to 0, and enter Mode 0.
 
 ### Requirement 5: PPU Timing and LCD
 
@@ -110,7 +113,7 @@ The target is to pass Blargg's CPU instruction tests, boot the Nintendo logo, ru
 
 #### Acceptance Criteria
 
-1. THE PPU SHALL cycle through 4 modes per scanline: Mode 2 (OAM scan, 80 T-cycles) → Mode 3 (pixel transfer, ~172 T-cycles) → Mode 0 (HBlank, ~204 T-cycles).
+1. THE PPU SHALL cycle through 4 modes per scanline: Mode 2 (OAM scan, 80 T-cycles) → Mode 3 (pixel transfer, 172–289 T-cycles depending on sprites and SCX) → Mode 0 (HBlank, remainder of 456 T-cycles).
 2. WHEN all 144 scanlines are rendered, THE PPU SHALL enter Mode 1 (VBlank) for 10 additional scanlines (lines 144–153).
 3. A complete frame SHALL take exactly 70224 T-cycles (154 scanlines × 456 T-cycles each).
 4. THE PPU SHALL update the LY register (0xFF44) with the current scanline number (0–153).

@@ -4,7 +4,7 @@
 
 This document describes the architecture and component design for a DMG Game Boy emulator in Go with SDL2. The emulator is split into a platform-independent core (`gameboy/` package) and an SDL2 platform layer (`platform/` package). The core package has zero SDL2 dependencies, enabling full unit testing and property-based testing of all emulation logic.
 
-The emulation loop runs in `gameboy.go`: step the CPU, then tick all subsystems (PPU, APU, timers) by the number of T-cycles the CPU consumed. Interrupts are checked between instructions. The platform layer calls into the core each frame, reads the framebuffer, and presents it via SDL2.
+The emulation loop runs in `gameboy.go`: step the CPU, then tick all subsystems (PPU, APU, timers, DMA) by the number of T-cycles the CPU consumed. Interrupts are checked between instructions. The platform layer calls into the core each frame, reads the framebuffer, and presents it via SDL2.
 
 This design prioritizes correctness over performance. Scanline-based PPU rendering (not pixel FIFO) is used for simplicity. Audio uses SDL2's `QueueAudio` rather than callbacks to avoid Go/C interop complexity.
 
@@ -16,7 +16,7 @@ This design prioritizes correctness over performance. Scanline-based PPU renderi
 
 3. **Core package has zero platform dependencies** — `gameboy/` imports only the Go standard library. The PPU writes to an internal `[160*144]uint8` framebuffer (palette indices). The platform layer maps indices to colors and blits to SDL2.
 
-4. **Interfaces for testability** — the MMU uses a `MemoryRegion` interface so subsystems can be stubbed in tests. The cartridge uses an `MBC` interface so different bank controllers are interchangeable.
+4. **Interfaces for testability** — the cartridge uses an `MBC` interface so different bank controllers are interchangeable. Subsystems expose `ReadRegister`/`WriteRegister` methods so the MMU delegates by address range.
 
 5. **OAM DMA lives in the MMU** — since DMA is a memory transfer operation, it's implemented as part of the MMU rather than a separate component. The MMU tracks DMA state and restricts access during transfer.
 
@@ -24,71 +24,86 @@ This design prioritizes correctness over performance. Scanline-based PPU renderi
 
 7. **Save files use `.sav` convention** — battery-backed cartridge RAM is persisted to `{rom_name}.sav` alongside the ROM file, matching the convention used by other emulators.
 
+8. **F register stored as uint8 with bit masks** — rather than a struct of bools, the F register is a plain `uint8` where bits 7-4 are Z, N, H, C. This avoids conversion overhead on every flag read/write and matches how the hardware works. Helper methods provide named access.
+
+9. **Conditional instructions return variable cycle counts** — some instructions (conditional jumps, calls, returns) take different T-cycle counts depending on whether the branch is taken. The opcode function signature returns `int`, so each implementation returns the correct count for the path taken.
+
 ## Architecture
 
 ### High-Level Flow
 
-```mermaid
-flowchart TD
-    A[main.go] --> B[Load ROM into Cartridge]
-    B --> C[Initialize GameBoy]
-    C --> D[Main Loop]
-    D --> E[SDL2 Poll Events]
-    E --> F[Update Joypad State]
-    F --> G[GameBoy.RunFrame]
-    G --> H{70224 T-cycles elapsed?}
-    H -- No --> I[CPU.Step]
-    I --> J[Tick PPU, APU, Timers by cycles]
-    J --> K[Check & Service Interrupts]
-    K --> H
-    H -- Yes --> L[Renderer.DrawFrame from PPU framebuffer]
-    L --> M[Audio.QueueSamples from APU buffer]
-    M --> D
+```
+main.go
+  │
+  ├─ Load ROM into Cartridge
+  ├─ Initialize GameBoy
+  │
+  └─ Main Loop ◄──────────────────────────────────┐
+       │                                           │
+       ├─ SDL2 Poll Events                         │
+       ├─ Update Joypad State                      │
+       │                                           │
+       ├─ GameBoy.RunFrame()                       │
+       │    │                                      │
+       │    └─ while cycles < 70224 ◄────────┐     │
+       │         │                           │     │
+       │         ├─ CPU.Step()               │     │
+       │         ├─ Tick PPU, APU, Timer,    │     │
+       │         │   DMA by consumed cycles  │     │
+       │         ├─ Check & Service          │     │
+       │         │   Interrupts              │     │
+       │         └───────────────────────────┘     │
+       │                                           │
+       ├─ Renderer.DrawFrame(PPU framebuffer)      │
+       ├─ Audio.QueueSamples(APU buffer)           │
+       └───────────────────────────────────────────┘
 ```
 
 ### Core Architecture
 
-```mermaid
-flowchart LR
-    CPU <--> MMU
-    MMU <--> PPU
-    MMU <--> APU
-    MMU <--> Timer
-    MMU <--> Joypad
-    MMU <--> Serial
-    MMU <--> Cartridge
-    MMU <--> InterruptController
-
-    subgraph "gameboy/ package"
-        CPU
-        MMU
-        PPU
-        APU
-        Timer
-        Joypad
-        Serial
-        Cartridge
-        InterruptController
-    end
+```
+                    ┌─────────────────────────────────────┐
+                    │          gameboy/ package            │
+                    │                                     │
+                    │   ┌─────┐       ┌─────────────┐    │
+                    │   │ CPU │◄─────►│     MMU     │    │
+                    │   └─────┘       └──────┬──────┘    │
+                    │                        │           │
+                    │          ┌─────────────┼──────┐    │
+                    │          │    routes to │      │    │
+                    │          ▼         ▼    ▼      ▼    │
+                    │       ┌─────┐ ┌─────┐ ┌──────────┐ │
+                    │       │ PPU │ │ APU │ │Cartridge │ │
+                    │       └─────┘ └─────┘ └──────────┘ │
+                    │          ▼         ▼               │
+                    │       ┌───────┐ ┌────────┐         │
+                    │       │ Timer │ │ Joypad │         │
+                    │       └───────┘ └────────┘         │
+                    │          ▼         ▼               │
+                    │       ┌────────┐ ┌────────────┐    │
+                    │       │ Serial │ │ Interrupts │    │
+                    │       └────────┘ └────────────┘    │
+                    └─────────────────────────────────────┘
 ```
 
 ### Platform Architecture
 
-```mermaid
-flowchart LR
-    subgraph "platform/ package"
-        Renderer
-        Input
-        Audio
-    end
-
-    GameBoy --> Renderer
-    GameBoy --> Audio
-    Input --> GameBoy
-
-    Renderer -- "reads framebuffer" --> PPU
-    Audio -- "reads sample buffer" --> APU
-    Input -- "updates button state" --> Joypad
+```
+┌──────────────────────┐         ┌─────────────────────────┐
+│  platform/ package   │         │    gameboy/ package      │
+│                      │         │                          │
+│  ┌──────────┐  reads framebuf  │  ┌─────┐                │
+│  │ Renderer │◄─────────────────┼──│ PPU │                │
+│  └──────────┘        │         │  └─────┘                │
+│                      │         │                          │
+│  ┌──────────┐  reads samples   │  ┌─────┐                │
+│  │  Audio   │◄─────────────────┼──│ APU │                │
+│  └──────────┘        │         │  └─────┘                │
+│                      │         │                          │
+│  ┌──────────┐  updates buttons │  ┌────────┐             │
+│  │  Input   │─────────────────►┼──│ Joypad │             │
+│  └──────────┘        │         │  └────────┘             │
+└──────────────────────┘         └─────────────────────────┘
 ```
 
 ## Components and Interfaces
@@ -120,22 +135,28 @@ func (gb *GameBoy) Step() int          // Execute one CPU instruction, tick subs
 ```go
 type CPU struct {
     A, B, C, D, E, H, L uint8
-    F                    Flags  // Z, N, H, C packed in upper nibble
+    F                    uint8  // Flags in upper nibble: bit7=Z, bit6=N, bit5=H, bit4=C
     SP, PC               uint16
     IME                  bool   // Interrupt Master Enable
     Halted               bool
     IMEScheduled         bool   // EI delays IME by one instruction
 }
 
-type Flags struct {
-    Z, N, H, C bool
-}
+const (
+    FlagZ uint8 = 1 << 7
+    FlagN uint8 = 1 << 6
+    FlagH uint8 = 1 << 5
+    FlagC uint8 = 1 << 4
+)
 
 func NewCPU() *CPU                          // Initialize to Post_Boot_State
 func (c *CPU) Step(mmu *MMU) int            // Fetch, decode, execute; return T-cycles
 func (c *CPU) AF() uint16                   // Read register pair
-func (c *CPU) SetAF(v uint16)              // Write register pair (F lower 4 bits masked)
+func (c *CPU) SetAF(v uint16)              // Write register pair (F lower 4 bits masked to 0)
 // BC, DE, HL pairs follow same pattern
+func (c *CPU) GetZ() bool                  // Helper: (F & FlagZ) != 0
+func (c *CPU) SetZ(v bool)                 // Helper: set/clear FlagZ bit
+// GetN, SetN, GetH, SetH, GetC, SetC follow same pattern
 ```
 
 ### `gameboy/opcodes.go` and `gameboy/opcodes_cb.go`
@@ -168,8 +189,8 @@ type MMU struct {
 }
 
 func NewMMU() *MMU
-func (m *MMU) Read(addr uint16) uint8
-func (m *MMU) Write(addr uint16, value uint8)
+func (m *MMU) Read(addr uint16) uint8       // Routes by address; checks PPU VRAM/OAM lockout
+func (m *MMU) Write(addr uint16, value uint8) // Routes by address; checks PPU VRAM/OAM lockout
 func (m *MMU) TickDMA(cycles int)           // Progress DMA transfer
 ```
 
@@ -205,6 +226,8 @@ func NewPPU() *PPU
 func (p *PPU) Tick(cycles int, interrupts *InterruptController)  // Advance PPU state
 func (p *PPU) ReadRegister(addr uint16) uint8
 func (p *PPU) WriteRegister(addr uint16, value uint8)
+func (p *PPU) IsVRAMAccessible() bool   // False during Mode 3
+func (p *PPU) IsOAMAccessible() bool    // False during Mode 2 and Mode 3
 ```
 
 ### `gameboy/apu.go`
@@ -400,6 +423,8 @@ func (a *Audio) Destroy()
 
 ### Post-Boot State
 
+#### CPU Registers
+
 | Register | Value |
 |----------|-------|
 | A | 0x01 |
@@ -412,6 +437,39 @@ func (a *Audio) Destroy()
 | L | 0x4D |
 | SP | 0xFFFE |
 | PC | 0x0100 |
+
+#### I/O Registers
+
+| Address | Name | Value | Notes |
+|---------|------|-------|-------|
+| 0xFF00 | P1 | 0xCF | Joypad |
+| 0xFF04 | DIV | 0xAB | Timer divider |
+| 0xFF05 | TIMA | 0x00 | Timer counter |
+| 0xFF06 | TMA | 0x00 | Timer modulo |
+| 0xFF07 | TAC | 0xF8 | Timer control |
+| 0xFF0F | IF | 0xE1 | Interrupt flags |
+| 0xFF10 | NR10 | 0x80 | Audio channel 1 sweep |
+| 0xFF11 | NR11 | 0xBF | Audio channel 1 length/duty |
+| 0xFF12 | NR12 | 0xF3 | Audio channel 1 envelope |
+| 0xFF14 | NR14 | 0xBF | Audio channel 1 freq high |
+| 0xFF16 | NR21 | 0x3F | Audio channel 2 length/duty |
+| 0xFF19 | NR24 | 0xBF | Audio channel 2 freq high |
+| 0xFF1A | NR30 | 0x7F | Audio channel 3 enable |
+| 0xFF1B | NR31 | 0xFF | Audio channel 3 length |
+| 0xFF1C | NR32 | 0x9F | Audio channel 3 volume |
+| 0xFF1E | NR34 | 0xBF | Audio channel 3 freq high |
+| 0xFF20 | NR41 | 0xFF | Audio channel 4 length |
+| 0xFF23 | NR44 | 0xBF | Audio channel 4 control |
+| 0xFF24 | NR50 | 0x77 | Master volume |
+| 0xFF25 | NR51 | 0xF3 | Sound panning |
+| 0xFF26 | NR52 | 0xF1 | Audio master control |
+| 0xFF40 | LCDC | 0x91 | LCD control (LCD on, BG on, OBJ off) |
+| 0xFF41 | STAT | 0x85 | LCD status |
+| 0xFF42 | SCY | 0x00 | Scroll Y |
+| 0xFF43 | SCX | 0x00 | Scroll X |
+| 0xFF47 | BGP | 0xFC | BG palette |
+| 0xFF48 | OBP0 | 0xFF | OBJ palette 0 |
+| 0xFF49 | OBP1 | 0xFF | OBJ palette 1 |
 
 ### Save File Format
 
@@ -490,6 +548,18 @@ Battery-backed cartridge RAM is saved as raw bytes to `{rom_filename}.sav`. No h
 *For any* cartridge RAM contents, saving to a `.sav` file and loading it back SHALL produce identical RAM contents.
 
 **Validates: Requirements 10.5**
+
+### Property 13: VRAM/OAM access restrictions
+
+*For any* PPU mode, CPU reads to VRAM during Mode 3 SHALL return 0xFF, and CPU reads to OAM during Mode 2 or Mode 3 SHALL return 0xFF. During all other modes, reads SHALL return the actual stored value.
+
+**Validates: Requirements 4.9, 4.10**
+
+### Property 14: LCD disable resets PPU state
+
+*For any* PPU state, clearing LCDC bit 7 SHALL result in LY=0 and Mode=0.
+
+**Validates: Requirements 4.11**
 
 ## Error Handling
 
