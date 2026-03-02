@@ -15,8 +15,8 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
 
 ### Phase 1 — CPU & Memory
 
-- [ ] 1. Project Setup
-  - [ ] 1.1 Initialize Go module and directory structure
+- [x] 1. Project Setup
+  - [x] 1.1 Initialize Go module and directory structure
     - Run `go mod init gb-emu`
     - Create directories: `gameboy/`, `platform/`, `roms/`, `docs/`
     - Add `go-sdl2` dependency: `go get github.com/veandco/go-sdl2/sdl`
@@ -24,7 +24,7 @@ Build a DMG Game Boy emulator in Go with SDL2, implemented bottom-up across 5 ph
     - Create `main.go` with minimal SDL2 window init to verify build
     - _Requirements: N/A (project scaffolding)_
 
-  - [ ] 1.2 Verify SDL2 builds and runs
+  - [x] 1.2 Verify SDL2 builds and runs
     - Compile and run: `go build -o gb-emu && ./gb-emu`
     - Confirm SDL2 window opens and closes cleanly
     - _Requirements: 13.3_
