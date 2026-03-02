@@ -24,16 +24,18 @@ Same separation as CHIP-8, scaled up:
 gameboy-emulator/
 ├── main.go              # Entry point, CLI, main loop
 ├── gameboy/             # Core emulation (NO SDL2)
-│   ├── gameboy.go       # Top-level coordinator (like VM in CHIP-8)
+│   ├── gameboy.go       # Top-level coordinator: step CPU → tick subsystems loop
 │   ├── cpu.go           # Sharp LR35902 (Z80-like), ~500 instructions
-│   ├── opcodes.go       # Opcode lookup tables and execution
+│   ├── opcodes.go       # Unprefixed opcode lookup tables and execution
+│   ├── opcodes_cb.go    # CB-prefixed bit operations
 │   ├── mmu.go           # Memory management unit (bus, bank switching)
 │   ├── ppu.go           # Pixel processing unit (scanline renderer)
 │   ├── apu.go           # Audio processing unit (4 channels)
 │   ├── timer.go         # System timer (DIV, TIMA, TMA, TAC)
 │   ├── joypad.go        # 8-button input
+│   ├── serial.go        # Serial port (stub for Blargg test output)
 │   ├── interrupts.go    # Interrupt controller (5 types)
-│   └── cartridge.go     # ROM loading, MBC1/MBC3/MBC5
+│   └── cartridge.go     # ROM loading, MBC1/MBC3
 ├── platform/            # SDL2 integration
 │   ├── renderer.go      # 160x144 window rendering
 │   ├── input.go         # Keyboard to joypad mapping
@@ -65,31 +67,33 @@ Bottom-up, same as CHIP-8:
 
 **Phase 1 — CPU & Memory (get instructions running)**
 1. Project setup (module, SDL2, directory structure)
-2. MMU — memory bus, read/write routing, boot ROM
-3. CPU — registers, fetch/decode/execute, all instructions
-4. Pass Blargg's cpu_instrs test ROM
+2. MMU — memory bus, read/write routing, OAM DMA transfer (0xFF46)
+3. CPU — registers, fetch/decode/execute, all instructions, cycle counting per instruction (including HALT/STOP)
+4. Serial — stub to capture serial output (needed to read Blargg test results)
+5. Interrupts — basic dispatcher (IME, IF, IE registers)
+6. Pass Blargg's cpu_instrs test ROM
 
 **Phase 2 — Graphics (see something on screen)**
-5. PPU — tile fetching, background rendering, scanline timing
-6. LCD — STAT register, mode transitions, LY/LYC
-7. Sprites — OAM, sprite rendering, priority
-8. Boot the Nintendo logo
+7. PPU — tile fetching, background + window layer rendering, scanline timing (coupled to CPU cycles)
+8. LCD — STAT register, mode transitions, LY/LYC
+9. Sprites — OAM, sprite rendering, priority
+10. Boot the Nintendo logo (skip boot ROM by initializing to post-boot state; add boot ROM support later in Phase 5)
 
 **Phase 3 — Interaction (play a game)**
-9. Joypad input
-10. Timers (DIV, TIMA)
-11. Interrupts (all 5 types)
-12. Run Tetris
+11. Joypad input
+12. Timers (DIV, TIMA)
+13. Run Tetris
 
 **Phase 4 — Cartridges & Audio (full compatibility)**
-13. MBC1 (most common mapper)
-14. MBC3 (Pokémon, includes RTC)
-15. APU — 4 sound channels
-16. Run Pokémon Red
+14. MBC1 (most common mapper)
+15. MBC3 (Pokémon, includes RTC) + battery-backed SRAM save/load to disk
+16. APU — 4 sound channels
+17. Run Pokémon Red
 
 **Phase 5 — Polish**
-17. Pass more test ROMs (Blargg, Mooneye)
-18. Documentation and cleanup
+18. Boot ROM support (optional, for the logo scroll animation)
+19. Pass more test ROMs (Blargg, Mooneye)
+20. Documentation and cleanup
 
 ## Workflow Preferences
 
@@ -119,3 +123,4 @@ Carried over from CHIP-8:
 - [Mooneye test suite](https://github.com/Gekkio/mooneye-test-suite) — Accuracy-focused tests
 - [Game Boy CPU Manual](http://marc.rawer.de/Gameboy/Docs/GBCPUman.pdf) — CPU instruction details
 - [r/EmuDev](https://www.reddit.com/r/EmuDev/) — Community support
+- [gbops](https://izik1.github.io/gbops/) — Quick-reference opcode table (encoding, flags, cycle counts)
